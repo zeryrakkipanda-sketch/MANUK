@@ -1,0 +1,234 @@
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Manuk</title>
+    <style>
+        body { 
+            margin: 0; 
+            overflow: hidden; 
+            background: #70c5ce; 
+            font-family: 'Arial Black', sans-serif;
+            /* Mencegah zoom, seleksi teks, dan delay klik di HP */
+            touch-action: manipulation;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        #ui {
+            position: absolute; top: 40px; left: 50%; transform: translateX(-50%);
+            text-align: center; color: white; z-index: 10; pointer-events: none;
+        }
+        #scoreDisplay { 
+            font-size: 60px; margin: 0; 
+            text-shadow: 4px 4px 0 #000, -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000;
+        }
+        #msg {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            background: rgba(222, 216, 149, 0.95); padding: 30px; border: 5px solid #543847;
+            border-radius: 15px; text-align: center; display: none; z-index: 20;
+            min-width: 200px;
+        }
+        .btn-restart { 
+            font-size: 20px; color: #e86101; cursor: pointer; 
+            text-transform: uppercase; font-weight: bold; margin-top: 15px;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui"><p id="scoreDisplay">0</p></div>
+
+    <div id="msg">
+        <h1 style="color: #e86101; -webkit-text-stroke: 1px black; margin: 0;">GAME OVER</h1>
+        <p id="finalScore" style="color: #543847; font-weight: bold; font-size: 24px;"></p>
+        <p class="btn-restart">Klik/Tap untuk Ulang</p>
+    </div>
+
+    <script type="module">
+        import * as THREE from 'https://cdn.skypack.dev/three@0.132.2';
+
+        let scene, camera, renderer, bird, birdHitbox;
+        let pipes = []; 
+        let score = 0, gameActive = true, speed = 0.12;
+        let gravity = 0, jumpImpulse = 0.15;
+        let pipeTimer = 0;
+
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        
+        function playSound(freq, type, duration) {
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+            gain.gain.setValueAtTime(0.05, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
+            osc.connect(gain); gain.connect(audioCtx.destination);
+            osc.start(); osc.stop(audioCtx.currentTime + duration);
+        }
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x70c5ce);
+            
+            camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 0, 15);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); // Optimasi performa HP
+            document.body.appendChild(renderer.domElement);
+
+            scene.add(new THREE.AmbientLight(0xffffff, 0.8));
+            const sun = new THREE.DirectionalLight(0xffffff, 1);
+            sun.position.set(5, 10, 10);
+            scene.add(sun);
+
+            // BIRD MODEL
+            bird = new THREE.Group();
+            const body = new THREE.Mesh(
+                new THREE.BoxGeometry(0.8, 0.7, 0.7),
+                new THREE.MeshStandardMaterial({ color: 0xf7e33a })
+            );
+            birdHitbox = body;
+            bird.add(body);
+            
+            const beak = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.3, 0.4), new THREE.MeshStandardMaterial({color: 0xf75321}));
+            beak.position.set(0.4, -0.1, 0);
+            bird.add(beak);
+
+            scene.add(bird);
+
+            // INPUT LISTENERS (Mobile & PC)
+            window.addEventListener('touchstart', (e) => {
+                if (gameActive) e.preventDefault(); // Mencegah scroll/zoom
+                jump();
+            }, { passive: false });
+
+            window.addEventListener('mousedown', (e) => {
+                if (e.button === 0) jump();
+            });
+
+            window.addEventListener('keydown', (e) => {
+                if(e.code === 'Space' || e.code === 'ArrowUp') jump(); 
+            });
+
+            // HANDLE RESIZE
+            window.addEventListener('resize', onWindowResize);
+
+            animate();
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function jump() {
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            if (!gameActive) { 
+                resetGame(); 
+                return; 
+            }
+            gravity = jumpImpulse;
+        }
+
+        function createPipe() {
+            const gap = 5.2; 
+            const offset = (Math.random() - 0.5) * 7;
+            const pipeGeo = new THREE.BoxGeometry(2, 20, 2);
+            const pipeMat = new THREE.MeshStandardMaterial({ color: 0x73bf2e });
+
+            const topPipe = new THREE.Mesh(pipeGeo, pipeMat);
+            topPipe.position.y = 10 + (gap / 2) + offset;
+            
+            const botPipe = new THREE.Mesh(pipeGeo, pipeMat);
+            botPipe.position.y = -10 - (gap / 2) + offset;
+
+            const group = new THREE.Group();
+            group.add(topPipe, botPipe);
+            group.position.x = 25;
+            group.userData = { passed: false, top: topPipe, bot: botPipe };
+            
+            scene.add(group);
+            pipes.push(group);
+        }
+
+        function resetGame() {
+            score = 0; speed = 0.12; gravity = 0; pipeTimer = 0;
+            bird.position.set(0, 0, 0);
+            bird.rotation.z = 0;
+            pipes.forEach(p => scene.remove(p));
+            pipes = [];
+            gameActive = true;
+            document.getElementById('msg').style.display = 'none';
+            document.getElementById('scoreDisplay').innerText = "0";
+            animate(); // Mulai loop lagi jika sempat berhenti
+        }
+
+        function animate() {
+            if (!gameActive) return;
+            requestAnimationFrame(animate);
+
+            gravity -= 0.0075;
+            bird.position.y += gravity;
+            bird.rotation.z = Math.max(-Math.PI/2, Math.min(Math.PI/4, gravity * 4));
+
+            pipeTimer++;
+            if (pipeTimer > Math.max(60, 100 - score)) { 
+                createPipe();
+                pipeTimer = 0;
+            }
+
+            // Batas Atas/Bawah
+            if (bird.position.y < -9 || bird.position.y > 10.5) endGame();
+
+            const birdBox = new THREE.Box3().setFromObject(birdHitbox);
+
+            for (let i = pipes.length - 1; i >= 0; i--) {
+                const group = pipes[i];
+                group.position.x -= speed;
+
+                // Hitung Skor
+                if (!group.userData.passed && group.position.x < bird.position.x) {
+                    group.userData.passed = true;
+                    score += 1;
+                    speed += 0.003; 
+                    document.getElementById('scoreDisplay').innerText = score;
+                    playSound(880, 'triangle', 0.1);
+                }
+
+                // Deteksi Tabrakan (Hanya jika pipa sudah dekat)
+                if (group.position.x > -4 && group.position.x < 4) {
+                    const topBox = new THREE.Box3().setFromObject(group.userData.top);
+                    const botBox = new THREE.Box3().setFromObject(group.userData.bot);
+
+                    if (birdBox.intersectsBox(topBox) || birdBox.intersectsBox(botBox)) {
+                        endGame();
+                    }
+                }
+
+                // Hapus pipa yang sudah lewat jauh
+                if (group.position.x < -30) {
+                    scene.remove(group);
+                    pipes.splice(i, 1);
+                }
+            }
+            renderer.render(scene, camera);
+        }
+
+        function endGame() {
+            gameActive = false;
+            playSound(150, 'sawtooth', 0.4);
+            document.getElementById('finalScore').innerText = "SKOR: " + score;
+            document.getElementById('msg').style.display = 'block';
+        }
+
+        init();
+    </script>
+</body>
+</html>
